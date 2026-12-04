@@ -467,6 +467,14 @@ def current_week_bounds() -> tuple[datetime, datetime, str]:
     return week_start, week_end, label
 
 
+def previous_week_bounds() -> tuple[datetime, datetime, str]:
+    """(last Monday 00:00, this Monday 00:00, 'DD Mon - DD Mon') for the week before this one."""
+    week_start, _week_end, _label = current_week_bounds()
+    prev_start = week_start - timedelta(days=7)
+    label = f"{prev_start.strftime('%d %b')} – {(prev_start + timedelta(days=6)).strftime('%d %b')}"
+    return prev_start, week_start, label
+
+
 # ---------------------------------------------------------------------------
 # "AG7890 NAYANDEEP PRAJAPATI 202 6" style cells
 #   <Member ID> <Student name> <Room no> <Cupboard no>
@@ -1405,7 +1413,9 @@ def compute_leaderboard(
     status_col = columns.get("status")
     students: dict[str, dict] = {}
     week_students: dict[str, dict] = {}
+    last_week_students: dict[str, dict] = {}
     week_start, week_end, week_label = current_week_bounds()
+    last_start, last_end, last_week_label = previous_week_bounds()
 
     def blank(member_id: str) -> dict:
         return {
@@ -1457,6 +1467,8 @@ def compute_leaderboard(
         entry_dt = parse_timestamp(raw_ts)
         if entry_dt is not None and week_start <= entry_dt < week_end:
             apply(week_students.setdefault(key, blank(rec["member_id"])))
+        elif entry_dt is not None and last_start <= entry_dt < last_end:
+            apply(last_week_students.setdefault(key, blank(rec["member_id"])))
 
     # ---- rooms ----
     rooms: dict[str, dict] = {}
@@ -1565,6 +1577,28 @@ def compute_leaderboard(
     for position, st in enumerate(weekly, start=1):
         st["rank"] = position  # plain 1, 2, 3, 4... - the 0-point tie doesn't collapse into one number
 
+    # ---- Improved: net points this week vs last week (Monday-Sunday weeks) ----
+    # Only students who went UP are listed, biggest jump first - the same rule as the
+    # "Improved Students" tab of the sheet. On /day this uses the School sheet only.
+    improved = []
+    for key, st in students.items():
+        this_total = week_students[key]["total"] if key in week_students else 0.0
+        last_total = last_week_students[key]["total"] if key in last_week_students else 0.0
+        gain = this_total - last_total
+        if gain <= 0:
+            continue
+        row = dict(st)
+        row.update({
+            "this_week": this_total, "last_week": last_total, "gain": gain,
+            "this_label": fmt(this_total), "last_label": fmt(last_total),
+            "gain_label": format_points(round(gain, 2)),
+            "is_hostel": is_hostel_student(st), "photo_url": photo_for(st["member_id"]),
+        })
+        improved.append(row)
+    improved.sort(key=lambda st: (-st["gain"], -st["this_week"], (st["name"] or st["member_id"]).upper(), st["member_id"]))
+    for position, st in enumerate(improved, start=1):
+        st["rank"] = position
+
     return {
         "rooms": room_rows,
         "disciplined": disciplined,
@@ -1578,6 +1612,9 @@ def compute_leaderboard(
         "gstar": gstar,
         "weekly": weekly,
         "week_label": week_label,
+        "improved": improved,
+        "improved_classes": sorted({st["class"] for st in improved if st.get("class")}),
+        "last_week_label": last_week_label,
         "student_count": len(students),
         "clean_count": len(disciplined),
         "by": "total" if by == "total" else "avg",
@@ -1728,8 +1765,9 @@ def render_leaderboard(scope: str):
     except ValueError:
         limit = 25
     view = request.args.get("view") or default_view
-    view = view if view in ("hostel", "day", "gstar", "weekly") else "rank"
-    board = compute_leaderboard(data, master, by, cfg, need_photos=view in ("gstar", "weekly"))
+    allowed = ("hostel", "day", "gstar", "weekly") + (("improved",) if scope == "day" else ())
+    view = view if view in allowed else "rank"
+    board = compute_leaderboard(data, master, by, cfg, need_photos=view in ("gstar", "weekly", "improved"))
     return render_template(
         "leaderboard.html",
         config=cfg,
@@ -2394,8 +2432,12 @@ def gstar_ceremony_data(top: int = GSTAR_CEREMONY_TOP, source: str = "gstar", sc
     """The top N GStar students who have earned points. Raises SheetError if data can't be read.
 
     scope "all" = both sheets, "day" = day-school sheet only, "hostel" = hostel sheet only.
+    source "improved" = students who improved most this week vs last week; this one is a
+    School ceremony, so it ALWAYS uses the day-school (School) sheet only, never the hostel.
     """
     cfg = load_config()
+    if source == "improved":
+        scope = "day"
     if scope in SHEET_SOURCES:
         master, _master_error = get_master_safe()
         data = get_source_data(scope)
@@ -2405,6 +2447,8 @@ def gstar_ceremony_data(top: int = GSTAR_CEREMONY_TOP, source: str = "gstar", sc
         data, master, _master_error = load_portal_data()
     has_room_data = bool(master) and any(rec.get("room") for rec in master["students"])
     board = compute_leaderboard(data, master, "avg" if has_room_data else "total", cfg, need_photos=True)
+    if source == "improved":
+        return improved_ceremony_data(board, top)
     weekly = source == "weekly"
     rows = [st for st in board["weekly" if weekly else "gstar"] if st["entries"] and st["total"] > 0][:top]
     stars = []
@@ -2432,6 +2476,34 @@ def gstar_ceremony_data(top: int = GSTAR_CEREMONY_TOP, source: str = "gstar", sc
     }
 
 
+def improved_ceremony_data(board: dict, top: int = GSTAR_CEREMONY_TOP) -> dict:
+    """Top N most-improved day-school students (this week vs last week), for the ceremony."""
+    stars = []
+    for st in board["improved"][:top]:
+        stars.append({
+            "rank": st["rank"],
+            "name": st.get("name") or st["member_id"],
+            "member_id": st["member_id"],
+            "class": st.get("class", ""),
+            "kind": "Day School",
+            "room": "",
+            "points_label": st["gain_label"],
+            "change": f"{st['last_label']} → {st['this_label']}",
+            "photo": st.get("photo_url", ""),
+        })
+    return {
+        "title": f"Most Improved Top {top}",
+        "scope": "day",
+        "source": "improved",
+        "together": False,
+        "subtitle": default_rank()["subtitle"],
+        "period": f"{board['week_label']} vs {board['last_week_label']}",
+        "points_word": "pts improved",
+        "top": top,
+        "stars": stars,
+    }
+
+
 @app.route("/rank/gstar")
 def rank_gstar_show():
     return render_template("rank_gstar.html", config=load_config(), scope="all")
@@ -2449,15 +2521,25 @@ def rank_gstar_hostel():
     return render_template("rank_gstar.html", config=load_config(), scope="hostel")
 
 
+@app.route("/day/rank/improved")
+@app.route("/rank/improved")
+def rank_improved_day():
+    """Most Improved ceremony - School (day-school) sheet only, never the hostel sheet."""
+    return render_template("rank_gstar.html", config=load_config(), scope="day", source="improved")
+
+
 @app.route("/api/rank/gstar")
 def api_rank_gstar():
     try:
         top = max(3, min(20, int(request.args.get("top", GSTAR_CEREMONY_TOP))))
     except ValueError:
         top = GSTAR_CEREMONY_TOP
-    source = "weekly" if request.args.get("source") == "weekly" else "gstar"
+    source = request.args.get("source")
+    source = source if source in ("weekly", "improved") else "gstar"
     scope = request.args.get("scope", "all")
     scope = scope if scope in SHEET_SOURCES else "all"
+    if source == "improved":
+        scope = "day"  # School ceremony: day-school sheet only
     try:
         payload, status = gstar_ceremony_data(top, source, scope), 200
     except SheetError as exc:
@@ -2805,12 +2887,13 @@ def _ceremony_photo_rows(kind: str, args) -> tuple[dict, list[dict]]:
                              "title": s["name"], "sub": f"{['1st', '2nd', '3rd'][s['place'] - 1]} in {r['label']} · {s['member_id']} · {s['points_label']} pts",
                              "photo": s.get("photo", "")})
         return data, rows
-    source = "weekly" if args.get("source") == "weekly" else "gstar"
+    source = args.get("source")
+    source = source if source in ("weekly", "improved") else "gstar"
     try:
         top = max(3, min(20, int(args.get("top", GSTAR_CEREMONY_TOP))))
     except ValueError:
         top = GSTAR_CEREMONY_TOP
-    data = gstar_ceremony_data(top, source)
+    data = gstar_ceremony_data(top, source, "day" if source == "improved" else "all")
     data["source"] = source
     for s in data["stars"]:
         where = f"Room {s['room']}" if s["room"] else s["kind"]

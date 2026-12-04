@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GStar Top 10 Ceremony — {{ config.portal_title }}</title>
+  <title>{{ 'Most Improved Ceremony' if source == 'improved' else 'GStar Top 10 Ceremony' }} — {{ config.portal_title }}</title>
   <link rel="icon" href="{{ url_for('static', filename='logo.jpg') }}" />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=Manrope:wght@500;700&display=swap" rel="stylesheet" />
   <style>
@@ -218,12 +218,15 @@
     var params = new URLSearchParams(location.search);
     var q = [];
     if (params.get("top")) q.push("top=" + encodeURIComponent(params.get("top")));
-    if (params.get("source")) q.push("source=" + encodeURIComponent(params.get("source")));
-    var SCOPE = "{{ scope or 'all' }}";   // all = both sheets, day / hostel = that sheet only
+    var SOURCE = "{{ source or '' }}" || params.get("source") || "";   // "", weekly or improved
+    if (SOURCE) q.push("source=" + encodeURIComponent(SOURCE));
+    var IMPROVED = SOURCE === "improved";   // Most Improved: School (day-school) sheet only
+    var SCOPE = IMPROVED ? "day" : "{{ scope or 'all' }}";   // all = both sheets, day / hostel = that sheet only
     var BOARD = SCOPE === "all" ? "/leaderboard" : "/" + SCOPE;
     var API = "/api/rank/gstar?" + q.concat(["scope=" + SCOPE]).join("&");
     document.getElementById("adminLink").href = "/rank/gstar/admin" + (q.length ? "?" + q.join("&") : "");
-    document.getElementById("boardLink").href = BOARD + "?view=" + (params.get("source") === "weekly" ? "weekly" : "gstar");
+    document.getElementById("boardLink").href = BOARD + "?view=" + (IMPROVED ? "improved" : SOURCE === "weekly" ? "weekly" : "gstar");
+    var ICON = IMPROVED ? "📈" : "🌟";
     var WORDS = { 1: "First", 2: "Second", 3: "Third" };
     var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -344,14 +347,14 @@
       view = content.firstChild; return view;
     }
     function renderMessage(title, line) {
-      mount('<div class="trophy">🌟</div><h1 class="title serif gold">' + esc(title) + '</h1><p class="tagline empty">' + line + "</p>");
+      mount('<div class="trophy">' + ICON + '</div><h1 class="title serif gold">' + esc(title) + '</h1><p class="tagline empty">' + line + "</p>");
     }
     function starSub(s) {
       var where = s.kind === "Hostel" ? (s.room ? "Hostel · Room " + s.room : "Hostel") : "Day School";
-      return [s["class"], where, s.points_label + " " + cfg.points_word].filter(Boolean).join(" · ");
+      return [s["class"], where, s.points_label + " " + cfg.points_word, s.change ? "(" + s.change + ")" : ""].filter(Boolean).join(" · ");
     }
     function renderIntro() {
-      mount('<div class="trophy">🌟</div><h1 class="title serif gold">' + esc(cfg.title) + "</h1>" +
+      mount('<div class="trophy">' + ICON + '</div><h1 class="title serif gold">' + esc(cfg.title) + "</h1>" +
         (cfg.subtitle ? '<p class="tagline">' + esc(cfg.subtitle) + "</p>" : "") +
         '<p class="tagline">' + (cfg.together ? "Hostel &amp; Day School together" : (SCOPE === "day" ? "Day School sheet" : "Hostel sheet")) + (cfg.period ? " · " + esc(cfg.period) : "") + "</p>" +
         '<div class="begin">Click or press → to begin</div>');
@@ -472,7 +475,7 @@
           setTimeout(function () { burst(s.rank === 1 ? 1.8 : 1); }, 600);
         } });
       });
-      timeline.push({ wait: topDown.length ? 3500 : 1200, fn: function () { setStatus("Congratulations, GStars!"); } });
+      timeline.push({ wait: topDown.length ? 3500 : 1200, fn: function () { setStatus(IMPROVED ? "Congratulations, Most Improved!" : "Congratulations, GStars!"); } });
       tlIdx = 0; playing = true;
       tlTimer = setTimeout(runStep, 300);
     }
@@ -562,15 +565,16 @@
     wake();
 
     /* ---------------- start: results are read once, so they can't change mid-ceremony ---------------- */
-    renderMessage("GStar Ceremony", "Loading the GStar leaderboard…");
+    var VIEW = IMPROVED ? "improved" : "gstar";
+    renderMessage(IMPROVED ? "Most Improved Ceremony" : "GStar Ceremony", IMPROVED ? "Loading this week's most improved students…" : "Loading the GStar leaderboard…");
     fetch(API, { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         cfg = data;
         if (data.error || !data.stars || !data.stars.length) {
           steps = [];
-          renderMessage("Nothing to reveal yet", esc(data.error || "No student on the GStar leaderboard has earned points yet.") +
-            ' <a href="' + BOARD + '?view=gstar">Open GStar</a>');
+          renderMessage("Nothing to reveal yet", esc(data.error || (IMPROVED ? "No day-school student has improved on last week yet." : "No student on the GStar leaderboard has earned points yet.")) +
+            ' <a href="' + BOARD + '?view=' + VIEW + '">Open ' + (IMPROVED ? "Improved" : "GStar") + '</a>');
           nextBtn.textContent = "Retry ↻"; backBtn.disabled = true; $("counter").textContent = "";
           return;
         }
@@ -578,7 +582,7 @@
       })
       .catch(function () {
         steps = [];
-        renderMessage("Couldn't load the leaderboard", 'Check the connection and press Retry. <a href="' + BOARD + '?view=gstar">Open GStar</a>');
+        renderMessage("Couldn't load the leaderboard", 'Check the connection and press Retry. <a href="' + BOARD + '?view=' + VIEW + '">Open ' + (IMPROVED ? "Improved" : "GStar") + '</a>');
         nextBtn.textContent = "Retry ↻"; backBtn.disabled = true;
       });
   })();
