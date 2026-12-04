@@ -573,7 +573,7 @@
         cfg = data;
         if (data.error || !data.stars || !data.stars.length) {
           steps = [];
-          renderMessage("Nothing to reveal yet", esc(data.error || (IMPROVED ? "No day-school student has improved on last week yet." : "No student on the GStar leaderboard has earned points yet.")) +
+          renderMessage("Nothing to reveal yet", esc(data.error || (IMPROVED ? "The Improved Students tab has no students listed right now." : "No student on the GStar leaderboard has earned points yet.")) +
             ' <a href="' + BOARD + '?view=' + VIEW + '">Open ' + (IMPROVED ? "Improved" : "GStar") + '</a>');
           nextBtn.textContent = "Retry ↻"; backBtn.disabled = true; $("counter").textContent = "";
           return;
