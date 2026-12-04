@@ -32,6 +32,15 @@
         <input type="text" name="sheet_name_2" value="{{ config.sheet_name_2 }}" placeholder="School" />
       </label>
       <label>
+        Improved Students tab link <span class="opt">(Day School Improved tab + Most Improved ceremony)</span>
+        <input type="text" name="improved_url" value="{{ config.improved_url }}"
+               placeholder="https://docs.google.com/spreadsheets/d/SHEET_ID/edit#gid=TAB_ID" />
+      </label>
+      <label>
+        Improved Students tab name <span class="opt">(optional)</span>
+        <input type="text" name="improved_tab" value="{{ config.improved_tab }}" placeholder="Improved Students" />
+      </label>
+      <label>
         Student Master sheet link <span class="opt">(optional — the full student roll)</span>
         <input type="text" name="master_url" value="{{ config.master_url }}"
                placeholder="https://docs.google.com/spreadsheets/d/MASTER_SHEET_ID/edit" />

@@ -285,16 +285,16 @@
   {% elif view == 'improved' %}
   <section class="glass lb-card">
     <div class="lb-title">
-      <h2>📈 Students Who Improved <span class="lb-week">{{ board.week_label }} vs {{ board.last_week_label }}</span></h2>
+      <h2>📈 Students Who Improved {% if board.improved_period %}<span class="lb-week">{{ board.improved_period }}</span>{% endif %}</h2>
       <span class="lb-count" id="iCount">{{ board.improved|length }} students</span>
       <a class="btn-ghost" href="/day/rank/improved" target="_blank" rel="noopener">🎬 Most Improved ceremony</a>
       <a class="btn-ghost" href="/rank/gstar/admin?source=improved">📷 Improved photos</a>
     </div>
     <p class="lb-note">
-      Net points <strong>this week</strong> compared with <strong>last week</strong> (weeks run Monday–Sunday),
-      from the <strong>School sheet only</strong> — hostel entries never count here. Only students who went up are listed,
-      biggest jump first.
+      Taken straight from the <strong>Improved Students</strong> tab of the sheet: net points <strong>this week</strong>
+      compared with <strong>last week</strong> (Monday–Sunday). Only students who went up are listed, biggest jump first.
     </p>
+    {% if improved_error %}<div class="notice bad">{{ improved_error }}</div>{% endif %}
 
     {% if board.improved %}
     <div class="hl-controls">
@@ -339,7 +339,7 @@
       </table>
     </div>
     {% else %}
-    <p class="empty-history">Nobody has improved on last week yet. Check back after more School entries come in.</p>
+    {% if not improved_error %}<p class="empty-history">The Improved Students tab has no students listed right now.</p>{% endif %}
     {% endif %}
   </section>
 

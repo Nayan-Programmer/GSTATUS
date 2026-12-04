@@ -59,6 +59,9 @@ DEFAULT_CONFIG = {
     "sheet_name_2": "",
     "master_url": "",
     "master_tab": "",
+    # "Improved Students" tab - the Day School Improved tab and Most Improved ceremony read it as-is.
+    "improved_url": "",
+    "improved_tab": "",
     "good_min": 0,
     "average_min": -10,
     "refresh_seconds": 20,
@@ -116,6 +119,12 @@ def load_config() -> dict:
     env_master_tab = os.environ.get("STUDENT_MASTER_NAME", "").strip()
     if env_master_tab:
         cfg["master_tab"] = env_master_tab
+    env_improved = os.environ.get("IMPROVED_SHEET_URL", "").strip()
+    if env_improved:
+        cfg["improved_url"] = env_improved
+    env_improved_tab = os.environ.get("IMPROVED_SHEET_NAME", "").strip()
+    if env_improved_tab:
+        cfg["improved_tab"] = env_improved_tab
     env_refresh = os.environ.get("REFRESH_SECONDS", "").strip()
     if env_refresh.isdigit():
         cfg["refresh_seconds"] = int(env_refresh)
@@ -147,6 +156,8 @@ def save_config(updates: dict) -> dict:
             "sheet_name_2": cfg.get("sheet_name_2", ""),
             "master_url": cfg.get("master_url", ""),
             "master_tab": cfg.get("master_tab", ""),
+            "improved_url": cfg.get("improved_url", ""),
+            "improved_tab": cfg.get("improved_tab", ""),
             "good_min": cfg.get("good_min", 0),
             "average_min": cfg.get("average_min", -10),
             "refresh_seconds": cfg.get("refresh_seconds", 20),
@@ -246,6 +257,21 @@ def fetch_sheet2_csv(cfg: dict) -> str:
 def fetch_master_csv(cfg: dict) -> str:
     """CSV text of the Student Master sheet."""
     return fetch_csv(cfg.get("master_url", ""), cfg.get("master_tab", ""))
+
+
+def fetch_improved_csv(sheet_url: str, sheet_name: str = "") -> str:
+    """CSV of the Improved Students tab. The plain export comes first because it keeps the
+    title rows above the header as separate lines (gviz tends to fold them into the header)."""
+    gid = extract_gid(sheet_url)
+    if gid:
+        sheet_id = extract_sheet_id(sheet_url)
+        try:
+            text = _http_get(f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}")
+            if text.strip() and not text.lstrip().lower().startswith(("<!doctype", "<html")):
+                return text
+        except Exception:  # fall back to the usual endpoints below
+            pass
+    return fetch_csv(sheet_url, sheet_name, strict=True)
 
 
 def fetch_csv(sheet_url: str, sheet_name: str = "", strict: bool = False) -> str:
@@ -465,14 +491,6 @@ def current_week_bounds() -> tuple[datetime, datetime, str]:
     sunday_label = (week_start + timedelta(days=6)).strftime("%d %b")
     label = f"{week_start.strftime('%d %b')} – {sunday_label}"
     return week_start, week_end, label
-
-
-def previous_week_bounds() -> tuple[datetime, datetime, str]:
-    """(last Monday 00:00, this Monday 00:00, 'DD Mon - DD Mon') for the week before this one."""
-    week_start, _week_end, _label = current_week_bounds()
-    prev_start = week_start - timedelta(days=7)
-    label = f"{prev_start.strftime('%d %b')} – {(prev_start + timedelta(days=6)).strftime('%d %b')}"
-    return prev_start, week_start, label
 
 
 # ---------------------------------------------------------------------------
@@ -1168,6 +1186,129 @@ def get_master_data(force: bool = False) -> dict | None:
     return payload
 
 
+# ---------------------------------------------------------------------------
+# "Improved Students" tab - already worked out in the sheet, shown as-is
+#   title rows, then:  # | Student ID | Name | Class | House | Last Week | This Week | Improvement
+# Used by /day?view=improved and the Most Improved ceremony (/day/rank/improved).
+# ---------------------------------------------------------------------------
+_improved_cache: dict = {"fetched_at": 0.0, "payload": None}
+IMPROVED_FIELDS = {
+    "member_id": ("studentid", "memberid", "id"),
+    "name": ("name", "studentname"),
+    "class": ("class",),
+    "house": ("house",),
+    "last": ("lastweek",),
+    "this": ("thisweek",),
+    "gain": ("improvement", "improved", "change"),
+    "rank": ("#", "rank", "srno", "sno", "no"),
+}
+
+
+def _improved_header(row: list[str]) -> dict[str, int] | None:
+    """Column positions if this row is the Improved Students header row."""
+    found: dict[str, int] = {}
+    for idx, cell in enumerate(row):
+        raw = (cell or "").strip()
+        key = "#" if raw == "#" else _norm(raw)
+        for field_name, names in IMPROVED_FIELDS.items():
+            if field_name not in found and key in names:
+                found[field_name] = idx
+    return found if {"member_id", "gain"} <= found.keys() else None
+
+
+def parse_improved(csv_text: str) -> dict:
+    rows = _clean_rows(csv_text)
+    header_at, cols = None, None
+    for i, row in enumerate(rows):
+        cols = _improved_header(row)
+        if cols:
+            header_at = i
+            break
+    if cols is None:
+        raise SheetError(
+            "Improved Students tab: no header row with 'Student ID' and 'Improvement' was found."
+        )
+    period = ""
+    for row in rows[:header_at]:
+        for cell in row:
+            if (cell or "").strip().lower().startswith("comparing"):
+                period = cell.strip()
+
+    def cell(row: list[str], field_name: str) -> str:
+        idx = cols.get(field_name)
+        return (row[idx] if idx is not None and idx < len(row) else "").strip()
+
+    students = []
+    for row in rows[header_at + 1:]:
+        member_id = cell(row, "member_id")
+        if not member_id or not MEMBER_ID_RE.match(member_id):
+            continue
+        last, this, gain = (parse_points(cell(row, k).replace("−", "-")) for k in ("last", "this", "gain"))
+        if gain <= 0:
+            continue  # the tab lists only students who went up; skip anything else defensively
+        students.append({
+            "member_id": member_id,
+            "name": cell(row, "name") or member_id,
+            "class": cell(row, "class"),
+            "house": cell(row, "house"),
+            "last_week": last, "this_week": this, "gain": gain,
+            "last_label": format_points(last), "this_label": format_points(this),
+            "gain_label": format_points(gain),
+        })
+    # Same order as the sheet (biggest improvement first); rank is the position in that list.
+    for position, st in enumerate(students, start=1):
+        st["rank"] = position
+    return {"period": period, "students": students}
+
+
+def improved_configured() -> bool:
+    return bool((load_config().get("improved_url") or "").strip())
+
+
+def get_improved_data(force: bool = False) -> dict:
+    """Parsed Improved Students tab, with its own short-lived cache."""
+    cfg = load_config()
+    url = (cfg.get("improved_url") or "").strip()
+    if not url:
+        raise SheetError("No Improved Students tab has been connected yet. Add its link on /admin.")
+    now = time.time()
+    with _cache_lock:
+        if (_improved_cache["payload"] is not None and not force
+                and (now - _improved_cache["fetched_at"]) < CACHE_TTL_SECONDS):
+            return _improved_cache["payload"]
+    try:
+        text = fetch_improved_csv(url, cfg.get("improved_tab", ""))
+        payload = parse_improved(text) if text.strip() else {"period": "", "students": []}
+    except SheetError as exc:
+        with _cache_lock:
+            if _improved_cache["payload"] is not None:
+                return _improved_cache["payload"]
+        message = str(exc)
+        if not message.startswith("Improved Students"):
+            message = f"Improved Students tab: {message}"
+        raise SheetError(message) from exc
+    with _cache_lock:
+        _improved_cache["fetched_at"] = time.time()
+        _improved_cache["payload"] = payload
+    return payload
+
+
+def improved_board(need_photos: bool = True) -> dict:
+    """Improved Students rows ready for the page / ceremony (with photos and classes)."""
+    data = get_improved_data()
+    index = load_student_photo_index() if need_photos else {}
+    students = []
+    for st in data["students"]:
+        row = dict(st)
+        row["photo_url"] = student_photo_url(st["member_id"], index) if need_photos else ""
+        students.append(row)
+    return {
+        "improved": students,
+        "improved_period": data["period"],
+        "improved_classes": sorted({st["class"] for st in students if st["class"]}),
+    }
+
+
 def get_master_safe(force: bool = False) -> tuple[dict | None, str | None]:
     """Like get_master_data, but a broken master never takes the portal down."""
     try:
@@ -1413,9 +1554,7 @@ def compute_leaderboard(
     status_col = columns.get("status")
     students: dict[str, dict] = {}
     week_students: dict[str, dict] = {}
-    last_week_students: dict[str, dict] = {}
     week_start, week_end, week_label = current_week_bounds()
-    last_start, last_end, last_week_label = previous_week_bounds()
 
     def blank(member_id: str) -> dict:
         return {
@@ -1467,8 +1606,6 @@ def compute_leaderboard(
         entry_dt = parse_timestamp(raw_ts)
         if entry_dt is not None and week_start <= entry_dt < week_end:
             apply(week_students.setdefault(key, blank(rec["member_id"])))
-        elif entry_dt is not None and last_start <= entry_dt < last_end:
-            apply(last_week_students.setdefault(key, blank(rec["member_id"])))
 
     # ---- rooms ----
     rooms: dict[str, dict] = {}
@@ -1577,28 +1714,6 @@ def compute_leaderboard(
     for position, st in enumerate(weekly, start=1):
         st["rank"] = position  # plain 1, 2, 3, 4... - the 0-point tie doesn't collapse into one number
 
-    # ---- Improved: net points this week vs last week (Monday-Sunday weeks) ----
-    # Only students who went UP are listed, biggest jump first - the same rule as the
-    # "Improved Students" tab of the sheet. On /day this uses the School sheet only.
-    improved = []
-    for key, st in students.items():
-        this_total = week_students[key]["total"] if key in week_students else 0.0
-        last_total = last_week_students[key]["total"] if key in last_week_students else 0.0
-        gain = this_total - last_total
-        if gain <= 0:
-            continue
-        row = dict(st)
-        row.update({
-            "this_week": this_total, "last_week": last_total, "gain": gain,
-            "this_label": fmt(this_total), "last_label": fmt(last_total),
-            "gain_label": format_points(round(gain, 2)),
-            "is_hostel": is_hostel_student(st), "photo_url": photo_for(st["member_id"]),
-        })
-        improved.append(row)
-    improved.sort(key=lambda st: (-st["gain"], -st["this_week"], (st["name"] or st["member_id"]).upper(), st["member_id"]))
-    for position, st in enumerate(improved, start=1):
-        st["rank"] = position
-
     return {
         "rooms": room_rows,
         "disciplined": disciplined,
@@ -1612,9 +1727,6 @@ def compute_leaderboard(
         "gstar": gstar,
         "weekly": weekly,
         "week_label": week_label,
-        "improved": improved,
-        "improved_classes": sorted({st["class"] for st in improved if st.get("class")}),
-        "last_week_label": last_week_label,
         "student_count": len(students),
         "clean_count": len(disciplined),
         "by": "total" if by == "total" else "avg",
@@ -1767,7 +1879,14 @@ def render_leaderboard(scope: str):
     view = request.args.get("view") or default_view
     allowed = ("hostel", "day", "gstar", "weekly") + (("improved",) if scope == "day" else ())
     view = view if view in allowed else "rank"
-    board = compute_leaderboard(data, master, by, cfg, need_photos=view in ("gstar", "weekly", "improved"))
+    board = compute_leaderboard(data, master, by, cfg, need_photos=view in ("gstar", "weekly"))
+    improved_error = None
+    if view == "improved":
+        try:
+            board.update(improved_board())
+        except SheetError as exc:
+            board.update({"improved": [], "improved_period": "", "improved_classes": []})
+            improved_error = str(exc)
     return render_template(
         "leaderboard.html",
         config=cfg,
@@ -1775,6 +1894,7 @@ def render_leaderboard(scope: str):
         view=view,
         limit=limit,
         master_error=master_error,
+        improved_error=improved_error,
         has_master=master is not None,
         has_room_data=has_room_data,
         refresh_seconds=cfg["refresh_seconds"],
@@ -1947,6 +2067,8 @@ def admin():
             sheet_name_2 = (request.form.get("sheet_name_2") or "").strip()
             master_url = (request.form.get("master_url") or "").strip()
             master_tab = (request.form.get("master_tab") or "").strip()
+            improved_url = (request.form.get("improved_url") or "").strip()
+            improved_tab = (request.form.get("improved_tab") or "").strip()
             refresh = (request.form.get("refresh_seconds") or "20").strip()
             try:
                 good_min = float(request.form.get("good_min") or 0)
@@ -1959,6 +2081,8 @@ def admin():
                     extract_sheet_id(master_url)  # validate the link
                 if sheet_url_2:
                     extract_sheet_id(sheet_url_2)
+                if improved_url:
+                    extract_sheet_id(improved_url)
                 cfg = save_config(
                     {
                         "sheet_url": sheet_url,
@@ -1967,6 +2091,8 @@ def admin():
                         "sheet_name_2": sheet_name_2,
                         "master_url": master_url,
                         "master_tab": master_tab,
+                        "improved_url": improved_url,
+                        "improved_tab": improved_tab,
                         "good_min": good_min,
                         "average_min": average_min,
                         "refresh_seconds": int(refresh) if refresh.isdigit() else 20,
@@ -1977,6 +2103,8 @@ def admin():
                     _cache["fetched_at"] = 0.0
                     _master_cache["payload"] = None
                     _master_cache["fetched_at"] = 0.0
+                    _improved_cache["payload"] = None
+                    _improved_cache["fetched_at"] = 0.0
                 cfg = load_config()
                 message = f"Saved. Spreadsheet ID {sheet_id[:8]}… "
                 try:
@@ -2435,9 +2563,9 @@ def gstar_ceremony_data(top: int = GSTAR_CEREMONY_TOP, source: str = "gstar", sc
     source "improved" = students who improved most this week vs last week; this one is a
     School ceremony, so it ALWAYS uses the day-school (School) sheet only, never the hostel.
     """
-    cfg = load_config()
     if source == "improved":
-        scope = "day"
+        return improved_ceremony_data(top)
+    cfg = load_config()
     if scope in SHEET_SOURCES:
         master, _master_error = get_master_safe()
         data = get_source_data(scope)
@@ -2447,8 +2575,6 @@ def gstar_ceremony_data(top: int = GSTAR_CEREMONY_TOP, source: str = "gstar", sc
         data, master, _master_error = load_portal_data()
     has_room_data = bool(master) and any(rec.get("room") for rec in master["students"])
     board = compute_leaderboard(data, master, "avg" if has_room_data else "total", cfg, need_photos=True)
-    if source == "improved":
-        return improved_ceremony_data(board, top)
     weekly = source == "weekly"
     rows = [st for st in board["weekly" if weekly else "gstar"] if st["entries"] and st["total"] > 0][:top]
     stars = []
@@ -2476,8 +2602,9 @@ def gstar_ceremony_data(top: int = GSTAR_CEREMONY_TOP, source: str = "gstar", sc
     }
 
 
-def improved_ceremony_data(board: dict, top: int = GSTAR_CEREMONY_TOP) -> dict:
-    """Top N most-improved day-school students (this week vs last week), for the ceremony."""
+def improved_ceremony_data(top: int = GSTAR_CEREMONY_TOP) -> dict:
+    """Top N from the Improved Students tab, for the Most Improved ceremony."""
+    board = improved_board()
     stars = []
     for st in board["improved"][:top]:
         stars.append({
@@ -2497,7 +2624,7 @@ def improved_ceremony_data(board: dict, top: int = GSTAR_CEREMONY_TOP) -> dict:
         "source": "improved",
         "together": False,
         "subtitle": default_rank()["subtitle"],
-        "period": f"{board['week_label']} vs {board['last_week_label']}",
+        "period": board["improved_period"],
         "points_word": "pts improved",
         "top": top,
         "stars": stars,
