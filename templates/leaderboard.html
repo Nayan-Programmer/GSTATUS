@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ scope_label }} Leaderboard — {{ config.portal_title }}{% endblock %}
 
-{% block head %}{% if view not in ('hostel', 'day', 'gstar', 'weekly') %}<meta http-equiv="refresh" content="{{ refresh_seconds * 3 }}" />{% endif %}{% endblock %}
+{% block head %}{% if view not in ('hostel', 'day', 'gstar', 'weekly', 'improved') %}<meta http-equiv="refresh" content="{{ refresh_seconds * 3 }}" />{% endif %}{% endblock %}
 
 {% block body %}
 <main class="status-page lb-page">
@@ -31,10 +31,12 @@
     <a class="{{ 'on' if view == 'day' else '' }}" href="{{ base }}?view=day">🏫 Day School</a>
     <a class="{{ 'on' if view == 'gstar' else '' }}" href="{{ base }}?view=gstar">🌟 GStar</a>
     <a class="{{ 'on' if view == 'weekly' else '' }}" href="{{ base }}?view=weekly">📅 Weekly</a>
+    {% if scope == 'day' %}<a class="{{ 'on' if view == 'improved' else '' }}" href="{{ base }}?view=improved">📈 Improved</a>{% endif %}
     <a href="/rank" target="_blank" rel="noopener">🎬 Rank Ceremony</a>
     <a href="/rank/rooms" target="_blank" rel="noopener">🎬 Room Ceremony</a>
     <a href="{{ '' if scope == 'all' else '/' ~ scope }}/rank/gstar" target="_blank" rel="noopener">🎬 GStar Top 10</a>
     <a href="/rank/weekly" target="_blank" rel="noopener">🎬 Weekly Ceremony</a>
+    {% if scope == 'day' %}<a href="/day/rank/improved" target="_blank" rel="noopener">🎬 Most Improved</a>{% endif %}
   </nav>
 
   {% if view == 'hostel' %}
@@ -280,6 +282,67 @@
     {% endif %}
   </section>
 
+  {% elif view == 'improved' %}
+  <section class="glass lb-card">
+    <div class="lb-title">
+      <h2>📈 Students Who Improved <span class="lb-week">{{ board.week_label }} vs {{ board.last_week_label }}</span></h2>
+      <span class="lb-count" id="iCount">{{ board.improved|length }} students</span>
+      <a class="btn-ghost" href="/day/rank/improved" target="_blank" rel="noopener">🎬 Most Improved ceremony</a>
+      <a class="btn-ghost" href="/rank/gstar/admin?source=improved">📷 Improved photos</a>
+    </div>
+    <p class="lb-note">
+      Net points <strong>this week</strong> compared with <strong>last week</strong> (weeks run Monday–Sunday),
+      from the <strong>School sheet only</strong> — hostel entries never count here. Only students who went up are listed,
+      biggest jump first.
+    </p>
+
+    {% if board.improved %}
+    <div class="hl-controls">
+      <input type="search" id="iSearch" placeholder="Search name or Member ID…" aria-label="Search students" autocomplete="off" />
+      <select id="iClass" aria-label="Filter by class">
+        <option value="">All classes</option>
+        {% for cls in board.improved_classes %}<option value="{{ cls }}">{{ cls }}</option>{% endfor %}
+      </select>
+      <select id="iSort" aria-label="Sort students">
+        <option value="name">Biggest improvement</option>
+        <option value="high">This week: high → low</option>
+        <option value="low">This week: low → high</option>
+      </select>
+    </div>
+
+    <div class="lb-scroll">
+      <table class="lb-table gstar-table">
+        <thead><tr><th>#</th><th>Student</th><th>Class</th><th>Last week</th><th>This week</th><th>Improvement</th></tr></thead>
+        <tbody id="iBody">
+          {% for st in board.improved %}
+          <tr class="{{ 'top' if st.rank <= 3 else '' }}"
+              data-name="{{ (st.name or st.member_id)|lower }}" data-id="{{ st.member_id|lower }}"
+              data-class="{{ st['class'] }}" data-points="{{ st.this_week }}" data-order="{{ loop.index0 }}">
+            <td class="rank">{% if st.rank == 1 %}🥇{% elif st.rank == 2 %}🥈{% elif st.rank == 3 %}🥉{% else %}{{ st.rank }}{% endif %}</td>
+            <td>
+              <span class="gstar-who">
+                {% if st.photo_url %}<img class="gstar-avatar" src="{{ st.photo_url }}" alt="" />{% endif %}
+                <span>
+                  <a href="{{ url_for('student_page', member_id=st.member_id) }}"><strong>{{ st.name or st.member_id }}</strong></a>
+                  <span class="lb-id">{{ st.member_id }}</span>
+                </span>
+              </span>
+            </td>
+            <td>{{ st['class'] or '—' }}</td>
+            <td class="{{ 'pos' if st.last_week > 0 else ('neg' if st.last_week < 0 else '') }}">{{ st.last_label }}</td>
+            <td class="{{ 'pos' if st.this_week > 0 else ('neg' if st.this_week < 0 else '') }}">{{ st.this_label }}</td>
+            <td class="pos"><strong>▲ {{ st.gain_label }}</strong></td>
+          </tr>
+          {% endfor %}
+          <tr id="iEmpty" hidden><td colspan="6" class="empty-history">No student matches your search.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty-history">Nobody has improved on last week yet. Check back after more School entries come in.</p>
+    {% endif %}
+  </section>
+
   {% else %}
   <section class="glass lb-card">
     <div class="lb-title">
@@ -364,7 +427,7 @@
 {% endblock %}
 
 {% block scripts %}
-{% if view in ('hostel', 'day', 'gstar', 'weekly') %}
+{% if view in ('hostel', 'day', 'gstar', 'weekly', 'improved') %}
 <script>
   // Shared filter/sort behaviour for the Hostel, Day School and GStar tables.
   // Each table supplies its own set of controls; missing controls are skipped.
@@ -428,6 +491,9 @@
   {% endif %}
   {% if view == 'gstar' and board.gstar %}
   wireRoster({ body: "gBody", empty: "gEmpty", count: "gCount", search: "gSearch", extra: "gType", extraKey: "hostel", sort: "gSort", rank: true });
+  {% endif %}
+  {% if view == 'improved' and board.improved %}
+  wireRoster({ body: "iBody", empty: "iEmpty", count: "iCount", search: "iSearch", extra: "iClass", extraKey: "class", sort: "iSort", rank: true });
   {% endif %}
   {% if view == 'weekly' and board.weekly %}
   wireRoster({ body: "wBody", empty: "wEmpty", count: "wCount", search: "wSearch", extra: "wType", extraKey: "hostel", roomSel: "wRoom", sort: "wSort", rank: true });

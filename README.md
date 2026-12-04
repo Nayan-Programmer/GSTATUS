@@ -200,6 +200,18 @@ leaderboard - nothing to set up. Same curtain, music and controls as `/rank`.
 - Buttons: **🎬 Start Top 10 ceremony** on the GStar tab, **🎬 Weekly Top 10 ceremony** on the Weekly tab,
   and **🎬 GStar Top 10** in the top menu. JSON: `/api/rank/gstar`.
 
+## 1d-4. Most Improved ceremony (`/day/rank/improved`) — School sheet only
+
+A School ceremony for the students who improved the most. It always reads the **School** tab
+(day-school sheet) only — hostel entries (Form Responses 1) never count.
+
+- **Improved** = net points this week (Monday–Sunday) minus net points last week. Only students who
+  went up are listed, biggest jump first (e.g. `-7 → +12` is `▲ +19`).
+- `/day?view=improved` — the 📈 **Improved** tab on the Day School board (not shown on `/hostel`).
+- `/day/rank/improved` (also `/rank/improved`) — the ceremony: top 10 revealed 10th → 1st, showing
+  `last week → this week`. `?top=5..20` changes how many.
+- Photos: `/rank/gstar/admin?source=improved` (same student photo library as every other ceremony).
+
 ## 1e. Student photo library (Supabase)
 
 `/students/admin` is a small, standalone page: type a Member ID, upload a photo, done. It's the

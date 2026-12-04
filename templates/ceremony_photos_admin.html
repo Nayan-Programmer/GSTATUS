@@ -14,12 +14,14 @@
     {% else %}
     <h1 class="brand-title small">{{ data.title or 'GStar Top 10' }} · Photos</h1>
     <p class="brand-sub">
-      The students who will appear in the <a href="/rank/gstar{{ '?' ~ query if query else '' }}">GStar ceremony</a> right now.
+      The students who will appear in the
+      {% if data.source == 'improved' %}<a href="/day/rank/improved">Most Improved ceremony</a> (School sheet only){% else %}<a href="/rank/gstar{{ '?' ~ query if query else '' }}">GStar ceremony</a>{% endif %} right now.
       Choose the photos you want and press <strong>SAVE PHOTOS</strong> once.
     </p>
     <div class="lb-switch photo-admin-switch">
-      <a class="{{ 'on' if data.source != 'weekly' else '' }}" href="/rank/gstar/admin">GStar Top 10 (all-time)</a>
+      <a class="{{ 'on' if data.source not in ('weekly', 'improved') else '' }}" href="/rank/gstar/admin">GStar Top 10 (all-time)</a>
       <a class="{{ 'on' if data.source == 'weekly' else '' }}" href="/rank/gstar/admin?source=weekly">Weekly Top 10</a>
+      <a class="{{ 'on' if data.source == 'improved' else '' }}" href="/rank/gstar/admin?source=improved">Most Improved (School)</a>
     </div>
     {% endif %}
 
