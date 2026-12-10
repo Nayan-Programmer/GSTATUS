@@ -351,3 +351,11 @@ It is used on the student status page, the leaderboard (GStar / Weekly), and eve
 If a Member ID has no photo on the server, initials (ceremonies) or the orb (status page) are shown instead.
 A photo uploaded at `/students/admin` overrides the server's photo for that one student. Room photos are unchanged.
 Optional env vars: `PHOTO_BASE_URL`, `PHOTO_EXT` (default `jpg`).
+
+
+## Site password
+
+Every page asks for a password once per browser (stays unlocked for 30 days).
+The default password is set in `app.py`; to change it without editing code, set the
+`SITE_PASSWORD` environment variable on Vercel/Render. Changing it logs everyone out.
+Visit `/lock` to log out on a shared screen. `/healthz` stays open for health checks.

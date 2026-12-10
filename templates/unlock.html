@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Enter Password — {{ config.portal_title }}{% endblock %}
+
+{% block body %}
+<main class="landing">
+  <div class="glass card-landing narrow">
+    <img class="brand-mark" src="{{ url_for('static', filename='logo.jpg') }}" alt="Shree Swaminarayan Gurukul International School" />
+
+    <h1 class="brand-title">{{ config.portal_title }}</h1>
+    <p class="brand-sub">Enter the password to continue</p>
+
+    <form class="search-form" method="post" action="/unlock" autocomplete="off">
+      <input type="hidden" name="next" value="{{ next_url }}" />
+      <div class="input-wrap">
+        <span class="input-icon">🔒</span>
+        <input
+          type="password"
+          name="password"
+          placeholder="Password"
+          aria-label="Password"
+          autocomplete="current-password"
+          required
+          autofocus
+        />
+      </div>
+      <button type="submit" class="btn-primary">UNLOCK</button>
+      {% if error %}
+      <p class="form-error">Wrong password. Please try again.</p>
+      {% endif %}
+    </form>
+
+    <div class="secure-note">
+      <span class="dot"></span> Protected portal · authorised access only
+    </div>
+  </div>
+</main>
+{% endblock %}
