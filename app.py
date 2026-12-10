@@ -16,6 +16,8 @@ over HTTPS (CSV export endpoints) and caches the result in memory.
 from __future__ import annotations
 
 import csv
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -1785,6 +1787,75 @@ RESERVED_PATHS = {
 def sheet_configured() -> bool:
     return bool(load_config().get("sheet_url", "").strip())
 
+
+
+# ---------------------------------------------------------------------------
+# Site password gate
+# ---------------------------------------------------------------------------
+# Every page (student status, leaderboards, rank ceremony, admin) asks for this
+# password once per browser. Override it with the SITE_PASSWORD env variable.
+SITE_PASSWORD = os.environ.get("SITE_PASSWORD", "ucanthackme")
+SITE_GATE_COOKIE = "gstatus_gate"
+SITE_GATE_MAX_AGE = 60 * 60 * 24 * 30  # stay unlocked for 30 days
+# Paths that must work without the password (health checks and page assets).
+SITE_GATE_OPEN_PATHS = {"/unlock", "/healthz", "/__hmr_gate", "/favicon.ico", "/robots.txt"}
+
+
+def _site_gate_token() -> str:
+    # Derived from the password itself, so it works on every server instance
+    # and changing the password logs everyone out.
+    return hmac.new(SITE_PASSWORD.encode(), b"gstatus-site-gate-v1", hashlib.sha256).hexdigest()
+
+
+def _safe_next(target: str) -> str:
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return "/"
+    return target
+
+
+@app.before_request
+def site_password_gate():
+    if not SITE_PASSWORD:
+        return None
+    path = request.path or "/"
+    if path in SITE_GATE_OPEN_PATHS or path.startswith("/static/"):
+        return None
+    cookie = request.cookies.get(SITE_GATE_COOKIE, "")
+    if cookie and hmac.compare_digest(cookie, _site_gate_token()):
+        return None
+    if path.startswith("/api/"):
+        return jsonify({"error": "password required"}), 401
+    target = request.full_path if request.query_string else path
+    return redirect(url_for("site_unlock", next=target))
+
+
+@app.route("/unlock", methods=["GET", "POST"])
+def site_unlock():
+    next_url = _safe_next(request.values.get("next", "/"))
+    error = False
+    if request.method == "POST":
+        given = request.form.get("password", "")
+        if hmac.compare_digest(given.encode(), SITE_PASSWORD.encode()):
+            response = redirect(next_url)
+            response.set_cookie(
+                SITE_GATE_COOKIE,
+                _site_gate_token(),
+                max_age=SITE_GATE_MAX_AGE,
+                httponly=True,
+                samesite="Lax",
+                secure=request.is_secure or request.headers.get("X-Forwarded-Proto") == "https",
+            )
+            return response
+        time.sleep(0.5)  # slow down guessing
+        error = True
+    return render_template("unlock.html", config=load_config(), next_url=next_url, error=error), (401 if error else 200)
+
+
+@app.route("/lock")
+def site_lock():
+    response = redirect(url_for("site_unlock"))
+    response.delete_cookie(SITE_GATE_COOKIE)
+    return response
 
 @app.route("/")
 def home():
